@@ -616,11 +616,15 @@ The CNN as a whole simply acts as a feature extractor and these 4096 dimensional
 ![FastRCNN Architecture](/img/fastrcnn_architecture2.png)
 
 #### FastRCNN Improvements
-There were some speed issues with RCNN, specifically around regional processing and having a full model for all 2,000 potential regions. FastRCNN looks to improve this with a few tricks - *specifically it looks to avoid running an entire CNN over each region proposal*. The entire image itself is sent through the CNN ImageNet backbone only once to produce a global feature vector, and then each RoI is essentially used to subset / extract part of that global feature vector and sent through class prediction
+There were some speed issues with RCNN, specifically around regional processing and having a full model for all 2,000 potential regions. FastRCNN looks to improve this with a few tricks - *specifically it looks to avoid running an entire CNN over each region proposal*. The entire image itself is sent through the CNN ImageNet backbone only once to produce a global feature map, and then each RoI is essentially used to subset / extract part of that global feature vector and sent through class prediction
 
-The entire image itself is passed through an ImageNet CNN once to produce a shared convolutional global feature map. Can say the CNN output is of size $1 \times c \times h_1 \times w_1$. [Selective search](/docs/transformer_and_llm/NONML_IMAGE_PROCESSING.md#selective-search) is then used to generate the $n$ initial regions of interest. Each region is then used as a way to slice the original output of the global CNN feature map. Each RoI can differ in size, and so somehow they all need to be brought back into a common dimensionality. The RoI Pooling Layer is meant to take the sliced global feature map for a specific RoI and pool it into a common output size. This is how FastRCNN avoids a CNN model per RoI, **it just uses the ROI bounding boxes to extract a part of the global feature vector**. Finally it passes this fixed size vector through fully connected layers into two distinct heads for classification and bounding box updates
+The entire image itself is passed through an ImageNet CNN once to produce a shared convolutional global feature map. The CNN output is of size $1 \times c \times h_1 \times w_1$. [Selective search](/docs/transformer_and_llm/NONML_IMAGE_PROCESSING.md#selective-search) is then used to generate the $n$ initial regions of interest, same as in [RCNN](#rcnn). Each region is then used as a way to slice the original output of the global CNN feature map. Each RoI can differ in size, and so somehow they all need to be brought back into a common dimensionality. The RoI Pooling Layer is meant to take the sliced global feature map for a specific RoI and pool it into a common output size. This is how FastRCNN avoids a CNN model per RoI, **it just uses the ROI bounding boxes to extract a part of the global feature vector**. Finally it passes this fixed size vector through fully connected layers into two distinct heads for classification and bounding box updates
 
 ![FastRCNN Architecture](/img/fastrcnn_architecture.png)
+
+##### FastRCNN Slicing
+
+##### FastRCNN RoI Pooling
 
 ### Faster RCNN
 There's an **even faster** model that will simply just change the selective search RoI proposal method to a regional proposal network. The CNN global feature map is sent through another CNN network to create RoI proposals and classify them on the fly

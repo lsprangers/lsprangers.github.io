@@ -457,6 +457,14 @@ def search_bst(root, target):
 
 BST's follow similar time and space complexity to [Binary Search](/docs/dsa/6.%20binary%20search/index.md), but when you traverse a BST itself you use recursion / DFS for the actual recursion, and you'd simply choose `left` or `right` instead of going down both paths
 
+### Self Balancing Binary Trees
+Binary Trees can quickly degrade into $O(n)$ search, insertion, and deletion with specific orderings of insertions. Essentially if we start with a minimum (or maximum) as root and only insert ascending (descending) nodes into a BST, it will just turn into a linked list. The only way to ensure $O(\log n)$ searching no matter insertion order we need a balanced, or self balancing, tree structure which requires tree management via rotations
+
+#### AVL Tree
+An AVL Tree is a self balancing BST where the difference between left and right subtrees ***for any node*** cannot be more than 1
+- Balance Factor = left subtree height - right subtree height
+- Balanced Tree = $-1 \leq \text{Balance Factor} \leq 1$
+
 ## Graphs
 At it's core a Graph is a data structure consisting of two components - vertices (or nodes) $V$ and edges (connections between nodes) $E$
 
