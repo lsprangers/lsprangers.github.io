@@ -315,12 +315,18 @@ In the above example U1 may get triggered once a day, U2 may get triggered once 
 
 ![Workflow Scheduler Excalidraw](/img/workflow_scheduler_excalidraw.png)
 
+## Initial Thoughts
+The biggest issue with this is making it durable. Hosting an API that does topo sort in memory is fine, but it'll eventually die and then we're stuck - it needs to be durable. That usually means a database, and from that working with a database means storing this information efficiently so we can utilize transactions with potentially hundreds of consumers polling it to schedule jobs.
+
+This should be event driven in the sense that the only jobs we check are based on upstream jobs that we completed / new triggers. We shouldn't be evaluating entire dependency graphs every single time. This allows us to keep the checks to hundreds / thousands (proportional to the number of jobs) and not $O(V)$ - we don't check every job (node) every single time. 
+
 # Problem Statement
 There needs to be a way to efficiently handle upstream and global job execution based on dependencies:
 - All upstream jobs will need a global job to run after them
 - A global job has 1:M upstream jobs
 - ***If multiple upstream jobs overlap, they should only run their shared global job once all have finished***
 - During a global job run, upstream jobs should wait
+- No upstream or downstream jobs could be running at the same time as this one, but parallel (same level) jobs could run
 
 These jobs need to be queue'd up, dispatched, and sent for execution by a service or open source tooling configuration such as Airflow / Prefect
 
@@ -334,7 +340,7 @@ However, Airflow doesn't have a notion of updating a current runs configuration,
 A potential workaround would be having each of the U jobs as independent DAGs, and having them call a separate G DAG upon completion. In that way we can independently start each of the U jobs themselves, and each of them will call G. We can even set `max_active_runs=1` on the G DAG so that at any given time only 1 can be scheduled to run. This won't solve the requirement of having G execute only once based on the upstream jobs, it will simply queue up the G runs serially one after another and we'll be back to running G more times than necessary. Also it doesn't stop upstream jobs from running if G is currently running. Airflow removed `max_queued_runs_per_dag`, so there's no way to setup this architecture, you must either run G many times, or choose to run it just at a specific cadence
 
 ## Postgres + API
-This just turns into a job scheduler / event scheduler at the end of the day with specific requirements. Most of this just needs to be done with postgres tables / indexes that can efficiently determine if a job can run, along with handling transactions on updating state
+This just turns into a job scheduler / task scheduler at the end of the day with specific requirements. Most of this just needs to be done with postgres tables / indexes that can efficiently determine if a job can run, along with handling transactions on updating state
 
 Trade U1, U2, and U3 for A, B, and C
 
@@ -362,7 +368,6 @@ jobs
 job_id
 name
 execution_config        -- Databricks job ID, parameters, etc.
-coordination_group_id[] -- What group(s) it's apart of
 
 job_dependencies        -- adjacency list table
 ----------------
@@ -391,14 +396,16 @@ processed_at
 
 Along with a few components:
 - API handler, which just handles new job creation requests, and handles events like job run request
-- Dispatcher polls the outbox and decides if a job is ready to run
+- Scheduler polls the internal postgres queue and decides if a job is ready to run
 - Postgres holds state
 - Cleanup API / script / etc to go and check expired leases from potentially partitioned jobs that may just be dead / failed
 
 ## Handler
-The API handler should be the main router that accepts job requests, completion / failures, and handles general database transactions. Specifically, the handler handles **request validity and idempotency**. The handler ensures jobs requested for execution are idempotent (meaning only 1 job queue'd up at a time), along with handling some idempotency requirements
+The API handler should be the main router that accepts job requests, completion / failures, and handles general database transactions. Specifically, the handler handles **request validity and idempotency**. The handler ensures jobs requested for execution are idempotent (meaning only 1 job queue'd up at a time), along with handling some state transitions
 
-The handler accepts a job execution request (i.e. an S3 file drop event or something), checks whether that request has already been queued (for idempotency), and, if not, transactionally creates a QUEUED record in `job_executions` and a corresponding outbox entry
+The handler accepts initial job execution request (i.e. an S3 file drop event), checks whether that request has already been queued (for idempotency), and, if not, transactionally creates a QUEUED record in `job_executions` and a corresponding outbox entry
+
+The handler also accepts job finish completions, and once received needs to check which upstream jobs can start running
 
 | Endpoint |	Responsibility |
 |----------|------------------|
@@ -415,8 +422,11 @@ Many jobs can be requested for execution at once, for us to efficiently ensure t
   - Already being executed
 - Is not setup for execution / outbox dispatch itself
 
+#### Immediate Upstream / Downstream Locking
 We can lock the upstream / downstream rows effectively via:
 ```sql
+-- lock all job ID's that are immediately upstream or downstream
+--  of this one
 BEGIN;
 
 SELECT job_id
@@ -436,9 +446,20 @@ WHERE job_id IN (
 
     SELECT :job_id
 )
-ORDER BY job_id
 FOR UPDATE;
 ```
+
+However, the following would then fail to meet our requirements:
+- In `A -> B -> G`
+  - `t=0` B starts
+  - `t=1` B finishes
+  - `t=2` G starts
+  - `t=3` A requested execution
+  - `t=4` A starts
+  - `t=5` G finishes
+  - In the above scenario G would have started even though an upstream job is running
+
+To solve for the above we would need to lock and check all `job_id` that are apart of a dependency graph
 
 ### Handler Failures
 There are a few failure modes in the handler to cover
@@ -519,3 +540,16 @@ def complete(execution_id):
 Execution decisions (when to run job A, what defines a job as already queue'd). i.e. in [handler](#handler) during the run event we talk about how multiple events can all request job A to run, and those events should all be treated differently. They may relate to different incoming files, different tables, etc that all need the same A, B, or G logic to run on them. This decision can be defined as our ETL logic in A, B, and G is re-usable, and so our handlers can create different DAG runs based on those. A job G handling event 1 can run in parallel to a job A handling event 2. This directly enforced `workflow_run_id` which defines the specific event + job that runs over a delta table. If jobs run over different delta tables this is completely fine, if multiple jobs end up writing to the same delta table then we reintroduce our original problem
 
 Initially had a dispatcher to poll the outbox, but realized it would be locking upstream / downstream rows too often. We re-did the dispatcher to instead be a state handler, and the outbox is more a queue of events that have happened that the state handler needs to inspect. If a job A comes in from a file drop, it's sent to the outbox, and the state handler recognizes it can run. It then sends that job to the compute plans to run, and afterwards sends a full list of requests to the handler for all downstream jobs. Those all create outbox events for the state handler to check, and it would recognize that G is unable to run since A is currently being processed
+
+We chose to use a recursive CTE in postgres given our constraints on number of total jobs is small. However, this meant that on every job completion we had Postgres traverse every dependency graph that any specific job was apart of to lock those job ID's and check. The new requirement was essentially that no upstream nor downstream jobs could be running at the same time as this one, but parallel (same level) jobs could run
+
+### To Test
+1. In `A -> B -> G`
+- `t=0` B starts
+- `t=1` B finishes
+- `t=2` G starts
+- `t=3` A requested execution
+- `t=4` A starts
+- `t=5` G finishes
+- In the above scenario, given the `job_id` locks in [outbox concurrency](#outbox-concurrency), G would have started even though an upstream job is running
+2. 
