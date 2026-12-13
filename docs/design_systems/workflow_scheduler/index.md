@@ -403,7 +403,7 @@ Along with a few components:
 ## Handler
 The API handler should be the main router that accepts job requests, completion / failures, and handles general database transactions. Specifically, the handler handles **request validity and idempotency**. The handler ensures jobs requested for execution are idempotent (meaning only 1 job queue'd up at a time), along with handling some state transitions
 
-The handler accepts initial job execution request (i.e. an S3 file drop event), checks whether that request has already been queued (for idempotency), and, if not, transactionally creates a QUEUED record in `job_executions` and a corresponding outbox entry
+The handler accepts initial job execution request via `run/` (i.e. an S3 file drop event), checks whether that request has already been queued (for idempotency), and, if not, transactionally creates a QUEUED record in `job_executions` and a corresponding outbox entry
 
 The handler also accepts job finish completions, and once received needs to check which upstream jobs can start running
 
@@ -459,7 +459,113 @@ However, the following would then fail to meet our requirements:
   - `t=5` G finishes
   - In the above scenario G would have started even though an upstream job is running
 
-To solve for the above we would need to lock and check all `job_id` that are apart of a dependency graph
+To solve for the above we would need to lock and check all `job_id` that are apart of a dependency graph. To do this we'll just use recursive CTE's in postgres to get a list of all job ID's we need to lock. There's a tradeoff we're making here of letting postgres handle the graph traversal instead of a typical DFS in memory, but that's just because our requirements aren't a huge scale. A few thousand jobs and a few thousand traversals per minute are easily handled in postgres and will simplify our architecture
+```sql
+-- LOCK_DEPENDENCY_GRAPH
+BEGIN;
+
+WITH RECURSIVE connected(job_id) AS (
+    -- Start with the requested job
+    SELECT :job_id
+
+    UNION
+
+    -- Traverse upstream and downstream
+    SELECT CASE
+        WHEN d.upstream_job_id = c.job_id
+            THEN d.downstream_job_id
+        ELSE d.upstream_job_id
+    END
+    FROM connected c
+    JOIN job_dependencies d
+        ON d.upstream_job_id = c.job_id
+        OR d.downstream_job_id = c.job_id
+)
+SELECT j.job_id
+FROM jobs j
+JOIN connected c ON j.job_id = c.job_id
+ORDER BY j.job_id
+FOR UPDATE OF j;
+
+-- Check execution eligibility and reserve the job.
+
+COMMIT;
+```
+
+Because there are `FOR UPDATE` and `COMMIT` statements which are separated between some other logic in Python, we need to ensure all of these are ran via the same database connection. Above we're going to lock the rows in `jobs`, check those job ID's against `job_executions` to ensure nothing is running, and then if so we are clear to commit this job to the outbox and update it's status in `job_executions`. The `FOR UPDATE` will wait until all rows are ready for updating, so if another job is being checked in a separate query, it won't return a subset of rows or anything like that. We can add a `NOWAIT` if we want it to immediately return with a failure
+
+```python
+with db.transaction() as tx:
+    # 1. Acquire row locks using recursive CTE
+    tx.execute(LOCK_DEPENDENCY_GRAPH_SQL, job_id)
+
+    # 2. Check execution eligibility via job_executions
+    if has_conflicting_executions(tx, job_id):
+        return False
+
+    # 3. Reserve execution in job_executions 
+    #   and create outbox event
+    tx.execute(UPDATE_EXECUTION_SQL, run_id)
+    tx.execute(INSERT_OUTBOX_SQL, run_id)
+
+# Transaction commits automatically once we leave the with 
+#   statement
+# PostgreSQL releases the row locks
+```
+
+In part 2 where we need to check `job_executions`, it should be a relatively simple `NOT EXISTS` check with some statuses
+```sql
+-- CHECK_CONFLICTING_EXECUTIONS
+SELECT NOT EXISTS (
+    SELECT 1
+    FROM job_executions
+    WHERE job_id = ANY(:conflicting_job_ids)
+      AND status IN ('DISPATCHING', 'RUNNING')
+);
+
+-- The below partial index will make this a more efficient
+--  query. This'll be a B-Tree index keyed on job_id where it
+--  only contains executions in that status. When we update a
+--  rows status, postgres will handle B-Tree eviction
+-- If we have A active jobs, this tree will be size O(A), not
+--  O(J) total jobs. A job lookup in here is O(log A) time complexity
+--  and if we check K total jobs, we'll have a total runtime of 
+--  O(K log A)
+-- Because of this index, and update to the job_executions table
+--  will have an O(log A) time complexity because of tree eviction
+CREATE INDEX idx_active_executions
+ON job_executions(job_id)
+WHERE status IN ('DISPATCHING', 'RUNNING');
+```
+
+We can keep `UPDATE_EXECUTION_SQL` and `INSERT_OUTBOX_SQL` in separate SQL statements, but apart of the same transaction, which will fail as a whole if any of these parts fail
+```sql
+-- UPDATE_EXECUTION_SQL
+UPDATE job_executions
+SET status = 'DISPATCHING'
+WHERE run_id = :run_id
+  AND status = 'QUEUED'
+RETURNING run_id;
+
+-- INSERT_OUTBOX_SQL
+INSERT INTO outbox (
+    execution_id,
+    event_type
+)
+VALUES (
+    :run_id,
+    'DISPATCH_JOB'
+);
+```
+
+### Job Completion
+When a job completes, a `POST` is made to `/executions/{id}/complete`. When that arrives, we will need to check if there were any upstream or downstream jobs that got queue'd
+
+In the DAG:
+```
+A --
+    --G
+B --
 
 ### Handler Failures
 There are a few failure modes in the handler to cover
