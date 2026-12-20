@@ -18,6 +18,11 @@ Postgres storage + indexes help drive a number of reusable patterns across syste
 
 And many more - Postgres, and other relational databases, are built to provide data structures on top of data sitting on disk, and to expose those via API's. Therefore, utilizing indexes on top of data allow us to create similar in-memory patterns on distributed systems!
 
+## Concurrency
+[Multi Version Concurrency Control Document has a section on Postgres](/docs/architecture_components/databases%20&%20storage/General%20SQL/MVCC.md#mvcc-in-postgres) that talks about how MVCC is implemented for the different isolation levels in Postgres. Each level provides different guarantees, and those guarantees directly affect how applications are supposed to work with the database. A serializable isolation level requires the application code to handle retries, where-as there may be less need for that in read committed mode
+
+It's not absolutely that cut and dry, but for the most part concurrency is based on the trade-off you make between application code and database configs 
+
 ## Indexes
 Indexes are way to store pointers, sorted structure, tree based structure, and other ordered constructs on top of data we store. When we update underlying data, we update indexes and data structures over them as well, so they mean there's extra work during writes, but they allow reads to be highly efficient
 
