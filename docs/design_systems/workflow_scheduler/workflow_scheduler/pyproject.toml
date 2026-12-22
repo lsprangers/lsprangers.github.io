@@ -9,7 +9,7 @@ dependencies = [
     "uvicorn>=0.30,<1",
     "psycopg[binary]>=3.2,<4",
     "pyhocon>=0.3.63,<0.4",
-]s
+]
 
 [tool.poetry]
 packages = [{ include = "event_scheduler", from = "src" }]
