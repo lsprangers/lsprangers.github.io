@@ -1,7 +1,9 @@
 
 services:
   postgres:
-    image: postgres:16
+    build:
+      context: .
+      dockerfile: docker/postgres/Dockerfile
     environment:
       POSTGRES_DB: scheduler_test
       POSTGRES_USER: scheduler
@@ -11,22 +13,21 @@ services:
       interval: 2s
       timeout: 2s
       retries: 10
-    networks:
-      - scheduler
+    networks: [scheduler]
 
   tests:
     build:
       context: .
       dockerfile: Dockerfile
     environment:
+      DB_NAME: scheduler_test
       DB_PASSWORD: testpassword
-      TEST_DATABASE_URL: postgresql://scheduler:testpassword@postgres:5432/scheduler_test
-    command: ["pytest", "tests/test_scheduler.py", "-v"]
+      SCHEDULER_TEST_DB: "1"
     depends_on:
       postgres:
         condition: service_healthy
-    networks:
-      - scheduler
+    command: poetry run pytest tests/test_scheduler.py -v
+    networks: [scheduler]
 
 networks:
   scheduler:

@@ -11,7 +11,6 @@
 
 from importlib.resources import files
 from uuid import UUID, uuid5, NAMESPACE_URL
-from utils import load_sql
 
 from psycopg.rows import dict_row
 
@@ -28,13 +27,13 @@ def requeue_graph_executions(cursor, job_id: UUID):
         {"job_id": job_id},
     )
 
-def handle_execution_completed(run_id: UUID):
+def handle_execution_completed(cursor, run_id: UUID):
     with get_connection() as conn:
         with conn.cursor(row_factory=dict_row) as cursor:
 
             # Find the completed execution from api/complete
             cursor.execute(
-                load_sql("get_completed_job.sql"),
+                load_sql("get_execution.sql"),
                 {"run_id": run_id},
             )
             execution = cursor.fetchone()
@@ -82,7 +81,7 @@ def handle_execution_completed(run_id: UUID):
                 cursor.execute(
                     # queue each of the downstream job ID's if they
                     #   aren't already queued
-                    load_sql("queue_downstream_execution.sql"),
+                    load_sql("queue_downstream_executions.sql"),
                     {
                         "job_id": job_id,
                         "event_id": event_id,
@@ -93,7 +92,7 @@ def handle_execution_completed(run_id: UUID):
 def handle_dispatch_requested(cursor, run_id: UUID):
     # Retrieve the execution
     cursor.execute(
-        load_sql("get_completed_job.sql"),
+        load_sql("get_execution.sql"),
         {"run_id": run_id},
     )
 
@@ -116,7 +115,7 @@ def handle_dispatch_requested(cursor, run_id: UUID):
 
     # Recheck after acquiring locks
     cursor.execute(
-        load_sql("get_completed_job.sql"),
+        load_sql("get_execution.sql"),
         {"run_id": run_id},
     )
 
@@ -144,7 +143,7 @@ def handle_dispatch_requested(cursor, run_id: UUID):
 
 def handle_execution_failed(cursor, run_id: UUID):
     cursor.execute(
-        load_sql("get_completed_job.sql"),
+        load_sql("get_execution.sql"),
         {"run_id": run_id},
     )
 
@@ -213,6 +212,9 @@ def poll_once():
 
             elif event["event_type"] == "DISPATCH_REQUESTED":
                 handle_dispatch_requested(cursor, event["run_id"])
+
+            else:
+                raise ValueError(f"Unknown event type: {event['event_type']}")
 
             cursor.execute(
                 load_sql("mark_event_processed.sql"),

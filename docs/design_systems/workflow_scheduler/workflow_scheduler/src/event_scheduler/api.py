@@ -75,7 +75,7 @@ def complete_execution(run_id: UUID):
 
             if result is None:
                 cursor.execute(
-                    load_sql("get_completed_job.sql"),
+                    load_sql("get_execution.sql"),
                     {"run_id": run_id},
                 )
 
@@ -114,7 +114,7 @@ def fail_execution(run_id: UUID):
 
             if result is None:
                 cursor.execute(
-                    load_sql("get_completed_job.sql"),
+                    load_sql("get_execution.sql"),
                     {"run_id": run_id},
                 )
 
