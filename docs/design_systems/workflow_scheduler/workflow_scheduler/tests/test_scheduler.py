@@ -45,7 +45,7 @@ def query(name, params=None):
 
 @pytest.fixture(autouse=True)
 def clean_database():
-    # Never run tests against a shared or production DB.
+    # Never run tests against a shared or production DB
     assert __import__("os").environ.get("SCHEDULER_TEST_DB") == "1", (
         "Set SCHEDULER_TEST_DB=1 only for a disposable test database"
     )
@@ -119,7 +119,7 @@ def request(job_id, event_id=None):
 
 
 def assert_active_not_conflicting(edges):
-    """Independent graph invariant, not using scheduling eligibility SQL."""
+    """Independent graph invariant, not using scheduling eligibility SQL"""
     active = {r["job_id"] for r in executions()
               if r["status"] in ("DISPATCHING", "RUNNING")}
     children = {}
@@ -567,3 +567,90 @@ def test_multiple_dispatch_events_for_one_run_create_one_outbox_record():
     assert status(run_id) == "DISPATCHING"
     assert len(outbox(run_id)) == 1
     assert all(e["processed_at"] is not None for e in events())
+
+# -------------------------------------------------------- 
+#   Test the isolation level guarantees from DBase...we 
+#   do a ton of work based on the fact we can guarantee
+#   READ COMMITTED, and REPEATABLE READ snapshot semantics
+#   might screw some things up
+# -------------------------------------------------------- 
+
+def test_dispatch_observes_concurrent_commit():
+    """
+    Verify that our scheduler's configured transaction isolation level
+    preserves correct dispatch behavior across concurrent transactions.
+
+    The scheduler serializes dispatch decisions by acquiring FOR UPDATE
+    locks on the connected dependency graph in the jobs table.
+
+    However, execution states are stored separately in job_executions.
+    Locking jobs does not automatically refresh a transaction's snapshot
+    of job_executions.
+
+    Consider two dependent jobs:
+
+        A -> B
+
+    Both executions initially have status QUEUED.
+
+    We deliberately force this transaction interleaving:
+
+        T1: Acquire graph locks and reserve A as DISPATCHING.
+            Keep the transaction open without committing.
+
+        T2: Begin a separate transaction and read A's execution.
+            Since T1 has not committed, A still appears QUEUED.
+            This establishes T2's transaction snapshot.
+
+        T1: Commit A's DISPATCHING state and release graph locks.
+
+        T2: Attempt to dispatch B within its original transaction.
+            Acquire graph locks and recheck execution eligibility.
+
+    Under READ COMMITTED:
+        T2's eligibility query receives a fresh snapshot and observes
+        A as DISPATCHING. B must remain QUEUED.
+
+    Under REPEATABLE READ:
+        T2 retains its earlier snapshot of job_executions and may
+        incorrectly conclude that B is eligible to dispatch.
+
+    This test intentionally uses the isolation level configured by
+    get_connection(), rather than overriding it.
+
+    If someone changes SERVICE_ISOLATION_LEVEL to REPEATABLE_READ,
+    this test should expose the resulting scheduling regression.
+
+    The invariant is that dependent jobs must never both become
+    DISPATCHING or RUNNING concurrently.
+    """
+
+    ids = graph(("A", "B"))
+
+    run_a = execution(ids["A"], "QUEUED")
+    run_b = execution(ids["B"], "QUEUED")
+
+    # 
+    with transaction() as (tx1, c1), transaction() as (tx2, c2):
+
+        # T1 reserves A but does not commit.
+        handle_dispatch_requested(c1, run_a)
+
+        # T2 establishes its snapshot before T1 commits.
+        c2.execute(
+            load_sql("get_execution.sql"),
+            {"run_id": run_a},
+        )
+        assert c2.fetchone()["status"] == "QUEUED"
+
+        # T1 commits A's reservation and releases its graph locks.
+        tx1.commit()
+
+        # T2 must observe A's newly committed DISPATCHING state.
+        handle_dispatch_requested(c2, run_b)
+
+        c2.execute(
+            load_sql("get_execution.sql"),
+            {"run_id": run_b},
+        )
+        assert c2.fetchone()["status"] == "QUEUED"

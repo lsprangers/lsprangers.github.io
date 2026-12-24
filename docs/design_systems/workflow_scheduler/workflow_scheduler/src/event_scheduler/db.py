@@ -14,7 +14,10 @@ config_path = (
 
 config = ConfigFactory.parse_string(config_path.read_text())
 database = config.get_config("database")
-
+SERVICE_ISOLATION_LEVEL = psycopg.IsolationLevel.READ_COMMITTED
+# below will fail a few regression tests that we base our concurrency protocols on. 
+#   Specifically the snapshot guarantees
+# SERVICE_ISOLATION_LEVEL = psycopg.IsolationLevel.REPEATABLE_READ
 
 @contextmanager
 def get_connection():
@@ -28,5 +31,5 @@ def get_connection():
         password=os.environ["DB_PASSWORD"],
         autocommit=False,
     ) as conn:
-        conn.isolation_level = psycopg.IsolationLevel.READ_COMMITTED
+        conn.isolation_level = SERVICE_ISOLATION_LEVEL
         yield conn
