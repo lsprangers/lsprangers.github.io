@@ -49,7 +49,7 @@ If we take any $x$ in the pink region, i.e. between $a + \delta$ and $a - \delta
 
 If we now identify the point on the graph that our choice of $x$ gives, then this point on the graph will lie in the intersection of the pink and yellow region. This means that this function value $f(x)$ will be closer to $L$ than either of $L + \epsilon$ and $L - \epsilon$
 
-The main idea is that for most continuous "nice" functions, there's infinite delta's we could choose that suffice
+The main idea is that for most continuous "nice" functions, there's infinite delta's we could choose that suffice, but this definition allows us to find specific $\delta$ that make the above equation work. I.e if we want our $|f(x) - L| \lt 0.00001$, or some specific $\epsilon$, there exists some $x$ out there, call it $X$, which is sufficiently close enough to $a$, such that every other $\hat{X}$ as close or closer to $a$ will ensure it's $|f(\hat{X}) - L| \lt 0.00001$
 
 ### Limit Example
 Prove
