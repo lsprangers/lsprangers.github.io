@@ -44,31 +44,43 @@ class MinStack:
 
 
 ```python
+# [3, 4, 2, 6, 1] --> stack
+# [3, 3, 2, 2, 1] --> minStack
+# Have to pop off both at the same time
+
+
 class MinStack:
 
     def __init__(self):
         self.stack = []
+        self.minStack = []
+        
 
     def push(self, value: int) -> None:
-        if not self.stack:
-            self.stack.append((value, value))
+        if len(self.stack) == 0:
+            self.stack.append(value)
+            self.minStack.append(value)
             return
-
-        currMin = self.stack[-1][1]
-        self.stack.append((value, min(currMin, value)))
+        
+        self.minStack.append(
+            min(self.minStack[-1], value)
+        )
+        self.stack.append(value)
+        return
+        
 
     def pop(self) -> None:
-        self.stack.pop()
-        
-    def top(self) -> int:
+        self.minStack.pop()
         return(
-            self.stack[-1][0]
+            self.stack.pop()
         )
+        
+
+    def top(self) -> int:
+        return(self.stack[-1])
 
     def getMin(self) -> int:
-        return(
-            self.stack[-1][1]
-        )        
+        return(self.minStack[-1])  
         
 
 

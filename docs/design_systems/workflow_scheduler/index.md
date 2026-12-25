@@ -649,6 +649,8 @@ Initially had a dispatcher to poll the outbox, but realized it would be locking 
 
 We chose to use a recursive CTE in postgres given our constraints on number of total jobs is small. However, this meant that on every job completion we had Postgres traverse every dependency graph that any specific job was apart of to lock those job ID's and check. The new requirement was essentially that no upstream nor downstream jobs could be running at the same time as this one, but parallel (same level) jobs could run
 
+***Forcing the usage of read committed as isolation level*** that our application protocol depends on. It is strictly needed to ensure our dispatch update logic is true, where repeatable read is a lot more 
+
 ### To Test
 1. In `A -> B -> G`
 - `t=0` B starts
