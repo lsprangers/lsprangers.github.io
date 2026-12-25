@@ -623,6 +623,30 @@ The entire image itself is passed through an ImageNet CNN once to produce a shar
 ![FastRCNN Architecture](/img/fastrcnn_architecture.png)
 
 ##### FastRCNN Slicing
+If we had:
+- Original image size $224 \times 224 \ times 3$
+- Global CNN feature map $F: 14 \times 14 \times 512$
+- Bounding box $(x_1, x_2, x_3, x_4): (32, 48, 160, 176)$
+
+This means the scaling factor of the feature map $F$ is 
+$$s = {14 \over 224} = {1 \over 16}$$
+
+After that, we can just use $s$ to find the actual indexes to slice from the CNN feature map based on the bounding box
+$$B^{'} = B \times s$$
+$$B^{'} = (2, 3, 10, 11)$$
+
+From here, we just use those $B^{'}$ coordinates to tensor slice the feature map $F$
+```python
+# F.shape = (14, 14, 512)
+
+x1, y1, x2, y2 = (2, 3, 10, 11)
+
+roi = F[y1:y2, x1:x2, :]
+
+# roi.shape = (8, 8, 512)
+```
+
+After that, the `roi` sliced feature map represents the feature vector we want to use for our specific input region. We didn't have to run the entire CNN over this feature input, *we simply just used it to index the global feature map*
 
 ##### FastRCNN RoI Pooling
 
