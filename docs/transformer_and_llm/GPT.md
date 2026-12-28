@@ -19,8 +19,17 @@ The GPT models are a decoder only (no cross encoder-decoder attention, no encode
     - Zero shot is an important caveat because ***not updating weights means it can generalize to all of these tasks via contextual prompts alone, and not gradient updates***
 - [GPT 3](/arxiv_papers/GPT3.pdf) takes it a step further from "GPT 2 can do tasks from prompts" to "GPT 3 can learn tasks from examples in the prompt". Meaning if you give the prompt some general set of translations, GPT 3 will understand it needs to do a translation task simply from the input output pairs. There are a few new vocabulary terms:
     - **Few-shot** prompting is just an extension of zero and one shot, meaning you provide more than one example in the prompt
+        - *X-shot* learning literally means how many examples you provide in your prompt, that's it
     - **In-context learning** means that GPT 3 can infer the task *from the context* (in context) and doesn't do any weight updates (it says learning, but it specifically does not update weights)
         - This is an important caveat because ***not updating weights means it can generalize to all of these tasks via contextual prompts alone, and not gradient updates*** (I know this is a repeat, but it's of importance)
+        - If you provided some weird abstract classification system similar to below, it would try and predict the output just based on the examples in the prompt:
+        ```
+        Apple  -> A1
+        Banana -> A1
+        Car    -> B2
+        Truck  -> B2
+        Orange ->
+        ```
     - **Meta learning** is a buzz phrase saying GPT 3 can learn to learn, i.e. it has learned how to infer the task from the contextual prompt
 
 Going from GPT 1 to GPT 2 showed we can remove any fine tuning heads, and that GPT 2 itself can handle all sorts of tasks without gradient updates. Simply framing any task as a generative output sequence, and showing GPT 2 had state of the art results, proved a major breakthrough. From GPT 2 to GPT 3 there wasn't a major breakthrough except a much larger model, larger context, etc, which meant we could simply push task examples into the prompt without writing it by hand. GPT 3 can infer what it needs to do from examples, which means it is much easier to automate as a system versus a human writing things out by hand
